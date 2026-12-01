@@ -8004,6 +8004,10 @@ private:
 	{
 		using std::to_string;
 
+      // TODO: Check how often this branch is trigger and if it's worth shortcutting
+      if (All_Reduce()(this->cells_not_to_refine.size(), this->comm) == 0)
+         return;
+
 		// spread dont_refines accross processes and neighborhoods
 		std::unordered_set<uint64_t> new_donts, donts, old_donts;
 		do {
