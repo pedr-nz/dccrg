@@ -7892,7 +7892,7 @@ private:
 #pragma omp parallel
          {
             std::vector<uint64_t> induced_refines_local;
-#pragma omp for nowait schedule(dynamic, 32)
+#pragma omp for nowait schedule(guided)
             for (size_t bucket=0; bucket<this->local_cells_on_process_boundary.bucket_count(); ++bucket) {
                for(auto it =this->local_cells_on_process_boundary.begin(bucket);
                      it!=this->local_cells_on_process_boundary.end(bucket);
