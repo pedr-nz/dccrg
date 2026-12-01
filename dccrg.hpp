@@ -6021,13 +6021,9 @@ public:
 			throw std::invalid_argument("Neighborhood with given id doesn't exist.");
 		}
 
-		const auto& receives_to_use = [&neighborhood_id, this](){
-			if (neighborhood_id == default_neighborhood_id) {
-				return this->cells_to_receive;
-			} else {
-				return this->user_neigh_cells_to_receive.at(neighborhood_id);
-			}
-		}();
+		const auto& receives_to_use = (neighborhood_id==default_neighborhood_id)?
+                                    this->cells_to_receive:
+                                    this->user_neigh_cells_to_receive.at(neighborhood_id);
 
 		for (const auto& sender : receives_to_use) {
 			for (const auto& item: sender.second) {
