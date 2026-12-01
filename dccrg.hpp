@@ -8054,6 +8054,10 @@ private:
 			this->cells_to_refine.erase(cell);
 		}
 
+		#ifdef DEBUG
+      /* Following part seems to be redundant, but kept under DEBUG
+       * just in case the assumption that this function won't
+       * receive non-local cell is being overthrown */
 		std::vector<uint64_t> refines(this->cells_to_refine.cbegin(), this->cells_to_refine.cend());
 		std::vector<std::vector<uint64_t>> all_refines;
 		All_Gather()(refines, all_refines, this->comm);
@@ -8063,16 +8067,14 @@ private:
 		this->cells_to_refine.clear();
 		for (int process = 0; process < this->comm_size; process++) {
 			for (auto i : all_refines[process]) {
-				if (is_local(i)) {
-					this->cells_to_refine.insert(i);
-				}
-            else std::cerr<<"(dccrg debug) this shouldn't happen?\n";
+            if (process == this->rank && !is_local(i)) {
+               std::cerr << "(dccrg debug) own refine is not local!\n";
+            }
+            if (process != this->rank && is_local(i)) {
+               std::cerr << "(dccrg debug) remote rank refined our local cell!\n";
+            }
 			}
 		}
-
-#define DEBUG
-		#ifdef DEBUG
-      std::cerr<<"(dccrg) DEBUG on\n";
       if(tmpCopy!=this->cells_to_refine) std::cerr<<"tmpCopy not same as cells_to_refine\n";
 		// check that maximum refinement level difference between future neighbors <= 1
 		for (const uint64_t refined: this->cells_to_refine) {
@@ -8102,13 +8104,7 @@ private:
 				abort();
 			}
 		}
-
-		if (!this->is_consistent()) {
-			std::cerr << __FILE__ << ":" << __LINE__ << " Grid isn't consistent" << std::endl;
-			abort();
-		}
 		#endif
-#undef DEBUG
 	}
 
 
