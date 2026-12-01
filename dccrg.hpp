@@ -3046,7 +3046,6 @@ public:
 		std::unordered_set<uint64_t> update_neighbors_unrefined;
 
 		// refines
-//#pragma omp parallel for
 		phiprof::Timer timerBigFor {"(dccrg) Execute refines big for loop 1st"};
 		for (const uint64_t refined: this->cells_to_refine) {
 			const int process_of_refined = this->cell_process.at(refined);
@@ -3115,38 +3114,38 @@ public:
 
 			}
 		}
-        // figure out rest of the neighbor lists that need updating
-        std::vector<uint64_t> v(
-                this->local_cells_on_process_boundary.begin(),
-                this->local_cells_on_process_boundary.end()
-        );
+		  // figure out rest of the neighbor lists that need updating
 #pragma omp parallel
-{
-        std::vector<uint64_t> local_update_neighbors;
-        #pragma omp for schedule(dynamic, 64)
-        for (size_t i = 0; i < v.size(); ++i) {
-            const uint64_t local_candidate = v[i];
-            if (this->cells_to_refine.count(local_candidate) > 0 ||
-                update_neighbors.count(local_candidate) > 0) {
-                continue;
+      {
+         std::vector<uint64_t> local_update_neighbors;
+#pragma omp for schedule(guided)
+         for (size_t bucket=0; bucket<this->local_cells_on_process_boundary.bucket_count(); ++bucket) {
+            for(auto it =this->local_cells_on_process_boundary.begin(bucket);
+                     it!=this->local_cells_on_process_boundary.end(bucket);
+                   ++it) {
+               const uint64_t local_candidate = *it;
+               if (this->cells_to_refine.count(local_candidate) > 0 ||
+                     update_neighbors.count(local_candidate) > 0) {
+                  continue;
+               }
+               for (const auto& neighbor : this->neighbors_of.at(local_candidate)) {
+                  if (this->remote_cells_on_process_boundary.count(neighbor.first) > 0 &&
+                        this->cells_to_refine.count(neighbor.first) > 0) {
+                     local_update_neighbors.push_back(local_candidate);
+                     break;
+                  }
+               }
             }
-            for (const auto& neighbor : this->neighbors_of.at(local_candidate)) {
-                if (this->remote_cells_on_process_boundary.count(neighbor.first) > 0 &&
-                    this->cells_to_refine.count(neighbor.first) > 0) {
-                    local_update_neighbors.push_back(local_candidate);
-                    break;
-                }
-            }
-        }
+         }
 
 #pragma omp critical
-{
+         {
             update_neighbors.insert(
-                local_update_neighbors.begin(),
-                local_update_neighbors.end()
-            );
-} // omp critical
-} // omp parallel
+                  local_update_neighbors.begin(),
+                  local_update_neighbors.end()
+                  );
+         } // omp critical
+      } // omp parallel
 		timerBigFor.stop();
 
 		// unrefines
@@ -3168,10 +3167,7 @@ public:
 			// don't send unrefined cells' user data to self
 			if (this->rank == process_of_unrefined
 			&& this->rank == process_of_parent) {
-
-
-				// TODO move data instead of copying
-				this->unrefined_cell_data[unrefined] = this->cell_data.at(unrefined);
+				this->unrefined_cell_data[unrefined] = std::move(this->cell_data.at(unrefined));
 				this->cell_data.erase(unrefined);
 
 			// send user data of removed cell to the parent's process
@@ -7874,77 +7870,71 @@ private:
 			// refines induced here by other processes
 			// TODO: optimise?
 			phiprof::Timer timer5{"(dccrg) induce_refines while->for2"};
-            std::vector<uint64_t> refined_todo;
+         std::unordered_set<uint64_t> refined_todo;
 			for (int process = 0; process < this->comm_size; process++) {
-
-				if (process == this->rank) {
-					continue;
-				}
-
-				for (const uint64_t refined: all_new_refines.at(process)) {
-
-					if (this->remote_cells_on_process_boundary.count(refined) == 0) {
-						continue;
-					}
-                    refined_todo.push_back(refined);
-                }
+				if (process == this->rank) continue;
+            for (const uint64_t refined: all_new_refines.at(process)) {
+               if (this->remote_cells_on_process_boundary.count(refined) == 0)
+                  continue;
+               refined_todo.insert(refined);
             }
+         }
 
-            // refine all local cells that are too large and neighboring the refined cell
-            /*
-               Due to slowness of new neighbour finding algorithm, instead search through all
-               local cells on process boundary and add those cells if the remote new refine
-               is within their neighbourhood.
+         // refine all local cells that are too large and neighboring the refined cell
+         /*
+            Due to slowness of new neighbour finding algorithm, instead search through all
+            local cells on process boundary and add those cells if the remote new refine
+            is within their neighbourhood.
 
-               Alternatively could store neighbours of remote cells.
+            Alternatively could store neighbours of remote cells.
             */
 
-            std::vector<uint64_t> v(
-                    this->local_cells_on_process_boundary.begin(),
-                    this->local_cells_on_process_boundary.end()
-            );
 #pragma omp parallel
-{
+         {
             std::vector<uint64_t> induced_refines_local;
 #pragma omp for nowait schedule(dynamic, 32)
-            for (size_t i = 0; i < v.size(); i++) {
-                const uint64_t local = v[i];
-                if (this->cells_to_refine.count(local) > 0) continue;
-                const int local_lvl = this->mapping.get_refinement_level(local);
+            for (size_t bucket=0; bucket<this->local_cells_on_process_boundary.bucket_count(); ++bucket) {
+               for(auto it =this->local_cells_on_process_boundary.begin(bucket);
+                     it!=this->local_cells_on_process_boundary.end(bucket);
+                     ++it) {
+                  const uint64_t local = *it;
+                  if (this->cells_to_refine.count(local) > 0) continue;
+                  const int local_lvl = this->mapping.get_refinement_level(local);
 
-                for (const uint64_t refined:refined_todo) {
-                    if (local_lvl < this->mapping.get_refinement_level(refined)
-                            && this->is_cached_neighbor(local, refined)) {
+                  for (const auto& [neighbour, _]:this->neighbors_of.at(local)) { // replaces is_cached_neighbor check
+                     if(refined_todo.count(neighbour)>0
+                     && local_lvl < this->mapping.get_refinement_level(neighbour)) {
                         induced_refines_local.push_back(local);
                         break;
-                    }
-                }
+                     }
+                  }
+               }
             }
 
 #pragma omp critical
-{
-            induced_refines.insert(
-                    induced_refines.end(),
-                    induced_refines_local.begin(),
-                    induced_refines_local.end()
-            );
-} // omp critical
-} // omp parallel
-			std::unordered_set<uint64_t> unique_induced_refines(induced_refines.begin(), induced_refines.end());;
-			timer5.stop();
-			phiprof::Timer timer6{"(dccrg) induce_refines->all_new_refines.clear()"};
-			all_new_refines.clear();
-			timer6.stop();
+            {
+               induced_refines.insert(
+                     induced_refines.end(),
+                     induced_refines_local.begin(),
+                     induced_refines_local.end()
+                     );
+            } // omp critical
+         } // omp parallel
+         std::unordered_set<uint64_t> unique_induced_refines(induced_refines.begin(), induced_refines.end());;
+         timer5.stop();
+         phiprof::Timer timer6{"(dccrg) induce_refines->all_new_refines.clear()"};
+         all_new_refines.clear();
+         timer6.stop();
 
-			phiprof::Timer timer7{"(dccrg) induce_refines->new_refines.insert"};
-			new_refines.insert(
-				new_refines.end(),
-				unique_induced_refines.begin(),
-				unique_induced_refines.end()
-			);
-			timer7.stop();
-			phiprof::Timer timer8{"(dccrg) induce_refines->cells_to_refine.insert"};
-			this->cells_to_refine.insert(
+         phiprof::Timer timer7{"(dccrg) induce_refines->new_refines.insert"};
+         new_refines.insert(
+               new_refines.end(),
+               unique_induced_refines.begin(),
+               unique_induced_refines.end()
+               );
+         timer7.stop();
+         phiprof::Timer timer8{"(dccrg) induce_refines->cells_to_refine.insert"};
+         this->cells_to_refine.insert(
 				unique_induced_refines.begin(),
 				unique_induced_refines.end()
 			);
