@@ -7569,8 +7569,8 @@ private:
 		}
 
 		// Clear neighbor lists for both local and remote cells
-		this->neighbors_of[cell].clear();
-		this->neighbors_to[cell].clear();
+		this->neighbors_of.at(cell).clear();
+		this->neighbors_to.at(cell).clear();
 
 		// Only perform update on local cells
 		if (this->cell_process.at(cell) != this->rank) {
@@ -7581,14 +7581,14 @@ private:
 			return;
 		}
 
-		this->neighbors_of[cell] = this->find_neighbors_of(cell, this->neighborhood_of);
+		this->neighbors_of.at(cell) = this->find_neighbors_of(cell, this->neighborhood_of);
 		// Base neighbourhood is symmetric, so just construct symmetric complement.
-		// this->neighbors_to[cell] = this->find_neighbors_to(cell, this->neighborhood_to);
-		// this->neighbors_to[cell] = this->fill_neighbors_to(cell);
-		this->neighbors_to[cell] = this->neighbors_of[cell];
+		// this->neighbors_to.at(cell) = this->find_neighbors_to(cell, this->neighborhood_to);
+		// this->neighbors_to.at(cell) = this->fill_neighbors_to(cell);
+		this->neighbors_to.at(cell) = this->neighbors_of.at(cell);
 
 		// Update also cached face neighbors
-		this->face_neighbors_of[cell] = this->find_face_neighbors_of(cell);
+		this->face_neighbors_of.at(cell) = this->find_face_neighbors_of(cell);
 	}
 
 
@@ -7610,9 +7610,8 @@ private:
 			abort();
 		}
 
-
-		this->user_neigh_of[neighborhood_id][cell].clear();
-		this->user_neigh_to[neighborhood_id][cell].clear();
+		this->user_neigh_of.at(neighborhood_id).at(cell).clear();
+		this->user_neigh_to.at(neighborhood_id).at(cell).clear();
 		if (this->cell_process.count(cell) == 0) {
 			return;
 		}
@@ -7626,11 +7625,11 @@ private:
 		}
 
 		// find neighbors_of, should be in order given by user
-		this->user_neigh_of[neighborhood_id][cell]
+		this->user_neigh_of.at(neighborhood_id).at(cell)
 			= this->find_cached_neighbors_of(cell, this->user_hood_of[neighborhood_id]);
 
 		// find neighbors_to
-		this->user_neigh_to[neighborhood_id][cell]
+		this->user_neigh_to.at(neighborhood_id).at(cell)
 			= this->find_cached_neighbors_to(cell, this->user_hood_to[neighborhood_id]);
 	}
 
