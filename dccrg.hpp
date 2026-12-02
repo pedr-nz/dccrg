@@ -5570,6 +5570,8 @@ public:
 		}
 
 		for (const auto& item: this->cell_data) {
+         user_neigh_of[neighborhood_id][item.first], // update_user_neighbors no longer create item
+         user_neigh_to[neighborhood_id][item.first];
 			this->update_user_neighbors(item.first, neighborhood_id);
 		}
 
@@ -8805,6 +8807,8 @@ public:
 					item != this->user_hood_of.end();
 					item++
 				) {
+               user_neigh_of[item->first][cell],
+               user_neigh_to[item->first][cell];
 					this->update_user_neighbors<true>(cell, item->first);
 				}
 			} // end recalculate
