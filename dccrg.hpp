@@ -3894,27 +3894,40 @@ public:
 
 		// create neighbor lists for cells without children that came to this process
 		phiprof::Timer timer3{"(dccrg) finish_balance_load(3)"};
+      std::vector<uint64_t> todo;
+      todo.reserve(this->added_cells.size());
 		for (const uint64_t added_cell: this->added_cells) {
-
-			if (added_cell != this->get_child(added_cell)) {
+			if (added_cell != this->get_child(added_cell))
 				continue;
-			}
+         // copied from void update_neighbors(const uint64_t cell)
+         // so that the omp loop that calls to update_neighbors
+         // won't be unevenly distributed
+         if(this->cell_process.count(added_cell)==0)
+            continue;
+         if (this->cell_process.at(added_cell) != this->rank)
+            continue;
 
-			phiprof::Timer timer31{"(dccrg) finish_balance_load(3)->update_neighbors"};
-			this->update_neighbors(added_cell);
-			timer31.stop();
+         todo.push_back(added_cell);
 
-			// also update user neighbor lists
-			phiprof::Timer timer32{"(dccrg) finish_balance_load(3)->update_user_neighbors for"};
-			for (std::unordered_map<int, std::vector<Types<3>::neighborhood_item_t>>::const_iterator
-				item = this->user_hood_of.begin();
-				item != this->user_hood_of.end();
-				item++
-			) {
-				this->update_user_neighbors(added_cell, item->first);
-			}
-			timer32.stop();
+         this->face_neighbors_of[added_cell],
+         this->neighbors_of[added_cell],
+         this->neighbors_to[added_cell];
+         for (const auto& [i,_]: this->user_hood_of) {
+            this->user_neigh_of[i][added_cell],
+            this->user_neigh_to[i][added_cell];
+         }
 		}
+      if(!todo.empty()) {
+#pragma omp parallel for schedule(dynamic, 32)
+         for(size_t i=0; i<todo.size(); ++i) {
+            const auto added_cell=todo[i];
+            this->update_neighbors(added_cell);
+            // also update user neighbor lists
+            for (const auto& item: this->user_hood_of) {
+               this->update_user_neighbors(added_cell, item.first);
+            }
+         } // omp parallel for
+      }
 		timer3.stop();
 
 		// free user data and neighbor lists of cells removed from this process
