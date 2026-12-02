@@ -3266,38 +3266,57 @@ public:
 
 		// update neighbor lists of cells affected by refining / unrefining
 		phiprof::Timer timerBigFor6 {"(dccrg) Execute refines big for loop 6th"};
-		for (const uint64_t cell: update_neighbors) {
-			this->update_neighbors(cell);
-			//update also neighbor lists of user neighborhoods
-			for (std::unordered_map<int, std::vector<Types<3>::neighborhood_item_t>>::const_iterator
-				item = this->user_hood_of.begin();
-				item != this->user_hood_of.end();
-				item++
-			) {
-				this->update_user_neighbors(cell, item->first);
+		std::vector<uint64_t> todo;
+		todo.reserve(update_neighbors.size());
+
+		for (const uint64_t cell : update_neighbors) {
+			if (this->cell_process.count(cell) == 0) continue;
+			if (this->cell_process.at(refined) != this->rank)
+				continue;
+			if(cell != this->get_child(cell)) continue;
+
+			todo.push_back(cell);
+
+			this->face_neighbors_of[cell];
+			this->neighbors_of[cell];
+			this->neighbors_to[cell];
+			for (const auto& [id,_] : this->user_hood_of) {
+				this->user_neigh_of[id][cell];
+				this->user_neigh_to[id][cell];
 			}
+		}
+
+		if (!todo.empty()) {
+#pragma omp parallel for schedule(dynamic, 32)
+			for (size_t i = 0; i < todo.size(); ++i) {
+				const uint64_t cell = todo[i];
+				this->update_neighbors(cell);
+				for (const auto& item : this->user_hood_of) {
+					this->update_user_neighbors(cell, item.first);
+				}
+			} // omp parallel for
 		}
 		timerBigFor6.stop();
 
 		// remove neighbor lists of added cells' parents
 		phiprof::Timer timerBigFor7 {"(dccrg) Execute refines big for loop 7th"};
 		for (const uint64_t refined: this->cells_to_refine) {
-			if (this->cell_process.at(refined) == this->rank) {
- 				this->neighbors_of.erase(refined);
- 				this->neighbors_to.erase(refined);
- 				this->face_neighbors_of.erase(refined);
- 
- 				// remove also from user's neighborhood
- 				for (std::unordered_map<int, std::vector<Types<3>::neighborhood_item_t>>::const_iterator
- 					item = this->user_hood_of.begin();
- 					item != this->user_hood_of.end();
- 					item++
- 				) {
- 					this->user_neigh_of.at(item->first).erase(refined);
- 					this->user_neigh_to.at(item->first).erase(refined);
- 				}
- 			}
- 		}
+			if (this->cell_process.at(refined) != this->rank)
+				continue;
+			this->neighbors_of.erase(refined);
+			this->neighbors_to.erase(refined);
+			this->face_neighbors_of.erase(refined);
+
+			// remove also from user's neighborhood
+			for (std::unordered_map<int, std::vector<Types<3>::neighborhood_item_t>>::const_iterator
+					item = this->user_hood_of.begin();
+					item != this->user_hood_of.end();
+					item++
+				 ) {
+				this->user_neigh_of.at(item->first).erase(refined);
+				this->user_neigh_to.at(item->first).erase(refined);
+			}
+		}
 		timerBigFor7.stop();
  
  		// remove neighbor lists of removed cells
