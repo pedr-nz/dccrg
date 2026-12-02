@@ -3052,8 +3052,7 @@ public:
 
 			// move user data of refined cells into refined_cell_data
 			if (this->rank == process_of_refined) {
-				// TODO: move data instead of copying
-				this->refined_cell_data[refined] = this->cell_data.at(refined);
+				this->refined_cell_data[refined] = std::move(this->cell_data.at(refined));
 				this->cell_data.erase(refined);
 			}
 
