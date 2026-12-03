@@ -8182,27 +8182,24 @@ private:
 		}
 
 		#ifdef DEBUG
-      /* Following part seems to be redundant, but kept under DEBUG
-       * just in case the assumption that this function won't
-       * receive non-local cell is being overthrown */
+		/* Following part seems to be redundant, but kept under DEBUG
+		 * just in case the assumption that this function won't
+		 * receive non-local cell is being overthrown */
 		std::vector<uint64_t> refines(this->cells_to_refine.cbegin(), this->cells_to_refine.cend());
 		std::vector<std::vector<uint64_t>> all_refines;
 		All_Gather()(refines, all_refines, this->comm);
 
 		// We can't collect refines from all processes, since induce_refines() wants only local refines
-      auto tmpCopy(this->cells_to_refine);
-		this->cells_to_refine.clear();
 		for (int process = 0; process < this->comm_size; process++) {
 			for (auto i : all_refines[process]) {
-            if (process == this->rank && !is_local(i)) {
-               std::cerr << "(dccrg debug) own refine is not local!\n";
-            }
-            if (process != this->rank && is_local(i)) {
-               std::cerr << "(dccrg debug) remote rank refined our local cell!\n";
-            }
+				if (process == this->rank && !is_local(i)) {
+					std::cerr << "(dccrg debug) own refine is not local!\n";
+				}
+				if (process != this->rank && is_local(i)) {
+					std::cerr << "(dccrg debug) remote rank refined our local cell!\n";
+				}
 			}
 		}
-      if(tmpCopy!=this->cells_to_refine) std::cerr<<"tmpCopy not same as cells_to_refine\n";
 		// check that maximum refinement level difference between future neighbors <= 1
 		for (const uint64_t refined: this->cells_to_refine) {
 
