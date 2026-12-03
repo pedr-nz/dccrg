@@ -5588,11 +5588,18 @@ public:
 			this->user_hood_to.at(neighborhood_id).push_back(neigh_item_to);
 		}
 
+		std::vector<uint64_t> v;
+		v.reserve(this->cell_data.size());
+		user_neigh_of[neighborhood_id], // update_user_neighbors no longer create item
+		user_neigh_to[neighborhood_id];
 		for (const auto& item: this->cell_data) {
          user_neigh_of[neighborhood_id][item.first], // update_user_neighbors no longer create item
          user_neigh_to[neighborhood_id][item.first];
-			this->update_user_neighbors(item.first, neighborhood_id);
+			v.push_back(item.first);
 		}
+#pragma omp parallel for schedule(dynamic, 16)
+		for(size_t i=0; i<v.size(); ++i)
+			this->update_user_neighbors(v[i], neighborhood_id);
 
 		this->update_user_remote_neighbor_info(neighborhood_id);
 
