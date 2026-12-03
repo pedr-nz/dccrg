@@ -3051,8 +3051,7 @@ public:
 
 			// move user data of refined cells into refined_cell_data
 			if (this->rank == process_of_refined) {
-				// TODO: move data instead of copying
-				this->refined_cell_data[refined] = this->cell_data.at(refined);
+				this->refined_cell_data[refined] = std::move(this->cell_data.at(refined));
 				this->cell_data.erase(refined);
 			}
 
@@ -3256,36 +3255,55 @@ public:
 		}
 
 		// update neighbor lists of cells affected by refining / unrefining
-		for (const uint64_t cell: update_neighbors) {
-			this->update_neighbors(cell);
-			//update also neighbor lists of user neighborhoods
-			for (std::unordered_map<int, std::vector<Types<3>::neighborhood_item_t>>::const_iterator
-				item = this->user_hood_of.begin();
-				item != this->user_hood_of.end();
-				item++
-			) {
-				this->update_user_neighbors(cell, item->first);
+		std::vector<uint64_t> todo;
+		todo.reserve(update_neighbors.size());
+
+		for (const uint64_t cell : update_neighbors) {
+			if (this->cell_process.count(cell) == 0) continue;
+			if (this->cell_process.at(cell) != this->rank)
+				continue;
+			if(cell != this->get_child(cell)) continue;
+
+			todo.push_back(cell);
+
+			this->face_neighbors_of[cell];
+			this->neighbors_of[cell];
+			this->neighbors_to[cell];
+			for (const auto& [id,_] : this->user_hood_of) {
+				this->user_neigh_of[id][cell];
+				this->user_neigh_to[id][cell];
 			}
+		}
+
+		if (!todo.empty()) {
+#pragma omp parallel for schedule(dynamic, 32)
+			for (size_t i = 0; i < todo.size(); ++i) {
+				const uint64_t cell = todo[i];
+				this->update_neighbors(cell);
+				for (const auto& item : this->user_hood_of) {
+					this->update_user_neighbors(cell, item.first);
+				}
+			} // omp parallel for
 		}
 
 		// remove neighbor lists of added cells' parents
 		for (const uint64_t refined: this->cells_to_refine) {
-			if (this->cell_process.at(refined) == this->rank) {
- 				this->neighbors_of.erase(refined);
- 				this->neighbors_to.erase(refined);
- 				this->face_neighbors_of.erase(refined);
- 
- 				// remove also from user's neighborhood
- 				for (std::unordered_map<int, std::vector<Types<3>::neighborhood_item_t>>::const_iterator
- 					item = this->user_hood_of.begin();
- 					item != this->user_hood_of.end();
- 					item++
- 				) {
- 					this->user_neigh_of.at(item->first).erase(refined);
- 					this->user_neigh_to.at(item->first).erase(refined);
- 				}
- 			}
- 		}
+			if (this->cell_process.at(refined) != this->rank)
+				continue;
+			this->neighbors_of.erase(refined);
+			this->neighbors_to.erase(refined);
+			this->face_neighbors_of.erase(refined);
+
+			// remove also from user's neighborhood
+			for (std::unordered_map<int, std::vector<Types<3>::neighborhood_item_t>>::const_iterator
+					item = this->user_hood_of.begin();
+					item != this->user_hood_of.end();
+					item++
+				 ) {
+				this->user_neigh_of.at(item->first).erase(refined);
+				this->user_neigh_to.at(item->first).erase(refined);
+			}
+		}
  
  		// remove neighbor lists of removed cells
  		for (const uint64_t unrefined: this->cells_to_unrefine) {
@@ -3842,30 +3860,51 @@ public:
 		std::vector<std::vector<uint64_t>> all_added_cells;
 		All_Gather()(temp_added_cells, all_added_cells, this->comm);
 
+
 		// update cell to process mappings
 		for (uint64_t cell_creator = 0; cell_creator < all_added_cells.size(); cell_creator++) {
+
 			for (const uint64_t created_cell: all_added_cells.at(cell_creator)) {
 				this->cell_process.at(created_cell) = cell_creator;
 			}
 		}
 
+
 		// create neighbor lists for cells without children that came to this process
+      std::vector<uint64_t> todo;
+      todo.reserve(this->added_cells.size());
 		for (const uint64_t added_cell: this->added_cells) {
-			if (added_cell != this->get_child(added_cell)) {
+			if (added_cell != this->get_child(added_cell))
 				continue;
-			}
+         // copied from void update_neighbors(const uint64_t cell)
+         // so that the omp loop that calls to update_neighbors
+         // won't be unevenly distributed
+         if(this->cell_process.count(added_cell)==0)
+            continue;
+         if (this->cell_process.at(added_cell) != this->rank)
+            continue;
 
-			this->update_neighbors(added_cell);
+         todo.push_back(added_cell);
 
-			// also update user neighbor lists
-			for (std::unordered_map<int, std::vector<Types<3>::neighborhood_item_t>>::const_iterator
-				item = this->user_hood_of.begin();
-				item != this->user_hood_of.end();
-				item++
-			) {
-				this->update_user_neighbors(added_cell, item->first);
-			}
+         this->face_neighbors_of[added_cell],
+         this->neighbors_of[added_cell],
+         this->neighbors_to[added_cell];
+         for (const auto& [i,_]: this->user_hood_of) {
+            this->user_neigh_of[i][added_cell],
+            this->user_neigh_to[i][added_cell];
+         }
 		}
+      if(!todo.empty()) {
+#pragma omp parallel for schedule(dynamic, 32)
+         for(size_t i=0; i<todo.size(); ++i) {
+            const auto added_cell=todo[i];
+            this->update_neighbors(added_cell);
+            // also update user neighbor lists
+            for (const auto& item: this->user_hood_of) {
+               this->update_user_neighbors(added_cell, item.first);
+            }
+         } // omp parallel for
+      }
 
 		// free user data and neighbor lists of cells removed from this process
 		for (const uint64_t removed_cell: this->removed_cells) {
@@ -5495,6 +5534,8 @@ public:
 		}
 
 		for (const auto& item: this->cell_data) {
+         user_neigh_of[neighborhood_id][item.first], // update_user_neighbors no longer create item
+         user_neigh_to[neighborhood_id][item.first];
 			this->update_user_neighbors(item.first, neighborhood_id);
 		}
 
@@ -7492,8 +7533,8 @@ private:
 		}
 
 		// Clear neighbor lists for both local and remote cells
-		this->neighbors_of[cell].clear();
-		this->neighbors_to[cell].clear();
+		this->neighbors_of.at(cell).clear();
+		this->neighbors_to.at(cell).clear();
 
 		// Only perform update on local cells
 		if (this->cell_process.at(cell) != this->rank) {
@@ -7504,14 +7545,14 @@ private:
 			return;
 		}
 
-		this->neighbors_of[cell] = this->find_neighbors_of(cell, this->neighborhood_of);
+		this->neighbors_of.at(cell) = this->find_neighbors_of(cell, this->neighborhood_of);
 		// Base neighbourhood is symmetric, so just construct symmetric complement.
-		// this->neighbors_to[cell] = this->find_neighbors_to(cell, this->neighborhood_to);
-		// this->neighbors_to[cell] = this->fill_neighbors_to(cell);
-		this->neighbors_to[cell] = this->neighbors_of[cell];
+		// this->neighbors_to.at(cell) = this->find_neighbors_to(cell, this->neighborhood_to);
+		// this->neighbors_to.at(cell) = this->fill_neighbors_to(cell);
+		this->neighbors_to.at(cell) = this->neighbors_of.at(cell);
 
 		// Update also cached face neighbors
-		this->face_neighbors_of[cell] = this->find_face_neighbors_of(cell);
+		this->face_neighbors_of.at(cell) = this->find_face_neighbors_of(cell);
 	}
 
 
@@ -7533,9 +7574,8 @@ private:
 			abort();
 		}
 
-
-		this->user_neigh_of[neighborhood_id][cell].clear();
-		this->user_neigh_to[neighborhood_id][cell].clear();
+		this->user_neigh_of.at(neighborhood_id).at(cell).clear();
+		this->user_neigh_to.at(neighborhood_id).at(cell).clear();
 		if (this->cell_process.count(cell) == 0) {
 			return;
 		}
@@ -7549,12 +7589,12 @@ private:
 		}
 
 		// find neighbors_of, should be in order given by user
-		this->user_neigh_of[neighborhood_id][cell]
-			= this->find_cached_neighbors_of(cell, this->user_hood_of[neighborhood_id]);
+		this->user_neigh_of.at(neighborhood_id).at(cell)
+			= this->find_cached_neighbors_of(cell, this->user_hood_of.at(neighborhood_id));
 
 		// find neighbors_to
-		this->user_neigh_to[neighborhood_id][cell]
-			= this->find_cached_neighbors_to(cell, this->user_hood_to[neighborhood_id]);
+		this->user_neigh_to.at(neighborhood_id).at(cell)
+			= this->find_cached_neighbors_to(cell, this->user_hood_to.at(neighborhood_id));
 	}
 
 
@@ -7814,38 +7854,39 @@ private:
 
             Alternatively could store neighbours of remote cells.
             */
-
+         if(!refined_todo.empty()) {
 #pragma omp parallel
-         {
-            std::vector<uint64_t> induced_refines_local;
+{
+         std::vector<uint64_t> induced_refines_local;
 #pragma omp for nowait schedule(guided)
-            for (size_t bucket=0; bucket<this->local_cells_on_process_boundary.bucket_count(); ++bucket) {
-               for(auto it =this->local_cells_on_process_boundary.begin(bucket);
-                     it!=this->local_cells_on_process_boundary.end(bucket);
-                     ++it) {
-                  const uint64_t local = *it;
-                  if (this->cells_to_refine.count(local) > 0) continue;
-                  const int local_lvl = this->mapping.get_refinement_level(local);
+         for (size_t bucket=0; bucket<this->local_cells_on_process_boundary.bucket_count(); ++bucket) {
+            for(auto it =this->local_cells_on_process_boundary.begin(bucket);
+                  it!=this->local_cells_on_process_boundary.end(bucket);
+                  ++it) {
+               const uint64_t local = *it;
+               if (this->cells_to_refine.count(local) > 0) continue;
+               const int local_lvl = this->mapping.get_refinement_level(local);
 
-                  for (const auto& [neighbour, _]:this->neighbors_of.at(local)) { // replaces is_cached_neighbor check
-                     if(refined_todo.count(neighbour)>0
-                     && local_lvl < this->mapping.get_refinement_level(neighbour)) {
-                        induced_refines_local.push_back(local);
-                        break;
-                     }
+               for (const auto& [neighbour, _]:this->neighbors_of.at(local)) { // replaces is_cached_neighbor check
+                  if(refined_todo.count(neighbour)>0
+                  && local_lvl < this->mapping.get_refinement_level(neighbour)) {
+                     induced_refines_local.push_back(local);
+                     break;
                   }
                }
             }
+         }
 
 #pragma omp critical
-            {
-               induced_refines.insert(
-                     induced_refines.end(),
-                     induced_refines_local.begin(),
-                     induced_refines_local.end()
-                     );
-            } // omp critical
-         } // omp parallel
+{
+            induced_refines.insert(
+                  induced_refines.end(),
+                  induced_refines_local.begin(),
+                  induced_refines_local.end()
+                  );
+} // omp critical
+} // omp parallel
+         } // if(!refined_todo.empty())
          std::unordered_set<uint64_t> unique_induced_refines(induced_refines.begin(), induced_refines.end());;
          // all_new_refines.clear(); // TODO: Check (I don't believe we use this variable anymore below)
 
@@ -8003,6 +8044,10 @@ private:
 	void override_refines()
 	{
 		using std::to_string;
+
+      // TODO: Check how often this branch is trigger and if it's worth shortcutting
+      if (All_Reduce()(this->cells_not_to_refine.size(), this->comm) == 0)
+         return;
 
 		// spread dont_refines accross processes and neighborhoods
 		std::unordered_set<uint64_t> new_donts, donts, old_donts;
@@ -8698,6 +8743,8 @@ public:
 					item != this->user_hood_of.end();
 					item++
 				) {
+               user_neigh_of[item->first][cell],
+               user_neigh_to[item->first][cell];
 					this->update_user_neighbors<true>(cell, item->first);
 				}
 			} // end recalculate
