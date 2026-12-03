@@ -3271,7 +3271,7 @@ public:
 
 		for (const uint64_t cell : update_neighbors) {
 			if (this->cell_process.count(cell) == 0) continue;
-			if (this->cell_process.at(refined) != this->rank)
+			if (this->cell_process.at(cell) != this->rank)
 				continue;
 			if(cell != this->get_child(cell)) continue;
 
@@ -7645,11 +7645,11 @@ private:
 
 		// find neighbors_of, should be in order given by user
 		this->user_neigh_of.at(neighborhood_id).at(cell)
-			= this->find_cached_neighbors_of(cell, this->user_hood_of[neighborhood_id]);
+			= this->find_cached_neighbors_of(cell, this->user_hood_of.at(neighborhood_id));
 
 		// find neighbors_to
 		this->user_neigh_to.at(neighborhood_id).at(cell)
-			= this->find_cached_neighbors_to(cell, this->user_hood_to[neighborhood_id]);
+			= this->find_cached_neighbors_to(cell, this->user_hood_to.at(neighborhood_id));
 	}
 
 
