@@ -7905,72 +7905,69 @@ private:
 			// refines induced here by other processes
 			// TODO: optimise?
 			phiprof::Timer timer5{"(dccrg) induce_refines while->for2"};
-         std::unordered_set<uint64_t> refined_todo;
+			std::unordered_set<uint64_t> refined_todo;
 			for (int process = 0; process < this->comm_size; process++) {
 				if (process == this->rank) continue;
-            for (const uint64_t refined: all_new_refines.at(process)) {
-               if (this->remote_cells_on_process_boundary.count(refined) == 0)
-                  continue;
-               refined_todo.insert(refined);
-            }
-         }
+				for (const uint64_t refined: all_new_refines.at(process)) {
+					if (this->remote_cells_on_process_boundary.count(refined) == 0)
+						continue;
+					refined_todo.insert(refined);
+				}
+			}
 
-         // refine all local cells that are too large and neighboring the refined cell
-         /*
-            Due to slowness of new neighbour finding algorithm, instead search through all
-            local cells on process boundary and add those cells if the remote new refine
-            is within their neighbourhood.
+			// refine all local cells that are too large and neighboring the refined cell
+		/*
+			Due to slowness of new neighbour finding algorithm, instead search through all
+			local cells on process boundary and add those cells if the remote new refine
+			is within their neighbourhood.
 
-            Alternatively could store neighbours of remote cells.
-            */
-         if(!refined_todo.empty()) {
+			Alternatively could store neighbours of remote cells.
+			*/
+			if(!refined_todo.empty()) {
 #pragma omp parallel
 {
-         std::vector<uint64_t> induced_refines_local;
+			std::vector<uint64_t> induced_refines_local;
 #pragma omp for nowait schedule(guided)
-         for (size_t bucket=0; bucket<this->local_cells_on_process_boundary.bucket_count(); ++bucket) {
-            for(auto it =this->local_cells_on_process_boundary.begin(bucket);
-                  it!=this->local_cells_on_process_boundary.end(bucket);
-                  ++it) {
-               const uint64_t local = *it;
-               if (this->cells_to_refine.count(local) > 0) continue;
-               const int local_lvl = this->mapping.get_refinement_level(local);
+			for (size_t bucket=0; bucket<this->local_cells_on_process_boundary.bucket_count(); ++bucket) {
+				for(auto it =this->local_cells_on_process_boundary.begin(bucket);
+						it!=this->local_cells_on_process_boundary.end(bucket);
+						++it) {
+					const uint64_t local = *it;
+					if (this->cells_to_refine.count(local) > 0) continue;
+					const int local_lvl = this->mapping.get_refinement_level(local);
 
-               for (const auto& [neighbour, _]:this->neighbors_of.at(local)) { // replaces is_cached_neighbor check
-                  if(refined_todo.count(neighbour)>0
-                  && local_lvl < this->mapping.get_refinement_level(neighbour)) {
-                     induced_refines_local.push_back(local);
-                     break;
-                  }
-               }
-            }
-         }
+					for (const auto& [neighbour, _]:this->neighbors_of.at(local)) { // replaces is_cached_neighbor check
+						if(refined_todo.count(neighbour)>0
+								&& local_lvl < this->mapping.get_refinement_level(neighbour)) {
+							induced_refines_local.push_back(local);
+							break;
+						}
+					}
+				}
+			} // omp for
 
 #pragma omp critical
 {
-            induced_refines.insert(
-                  induced_refines.end(),
-                  induced_refines_local.begin(),
-                  induced_refines_local.end()
-                  );
+			induced_refines.insert(
+				induced_refines.end(),
+				induced_refines_local.begin(),
+				induced_refines_local.end()
+			);
 } // omp critical
 } // omp parallel
-         } // if(!refined_todo.empty())
-         std::unordered_set<uint64_t> unique_induced_refines(induced_refines.begin(), induced_refines.end());;
-         // all_new_refines.clear(); // TODO: Check (I don't believe we use this variable anymore below)
-         timer5.stop();
-         phiprof::Timer timer6{"(dccrg) induce_refines->all_new_refines.clear()"};
-         timer6.stop();
+			} // if(!refined_todo.empty())
+			std::unordered_set<uint64_t> unique_induced_refines(induced_refines.begin(), induced_refines.end());
+			timer5.stop();
 
-         phiprof::Timer timer7{"(dccrg) induce_refines->new_refines.insert"};
-         new_refines.insert(
-               new_refines.end(),
-               unique_induced_refines.begin(),
-               unique_induced_refines.end()
-               );
-         timer7.stop();
-         phiprof::Timer timer8{"(dccrg) induce_refines->cells_to_refine.insert"};
-         this->cells_to_refine.insert(
+			phiprof::Timer timer7{"(dccrg) induce_refines->new_refines.insert"};
+			new_refines.insert(
+				new_refines.end(),
+				unique_induced_refines.begin(),
+				unique_induced_refines.end()
+			);
+			timer7.stop();
+			phiprof::Timer timer8{"(dccrg) induce_refines->cells_to_refine.insert"};
+			this->cells_to_refine.insert(
 				unique_induced_refines.begin(),
 				unique_induced_refines.end()
 			);
@@ -8179,7 +8176,7 @@ private:
 		} while (new_donts.size() > 0);
 		orBigTimer.stop();
 
-		dccrg::erase_if(old_donts, [this](uint64_t cell){return !this->is_local(cell);});;
+		dccrg::erase_if(old_donts, [this](uint64_t cell){return !this->is_local(cell);});
 
 		this->cells_not_to_refine = old_donts;
 		this->all_to_all_set(this->cells_not_to_refine);
