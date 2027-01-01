@@ -6441,6 +6441,39 @@ public:
 		//! iterator over copies of cells of other processes that have neighbor(s) on this process
 		remote_cells{this->cells.cbegin(), this->cells.cbegin()};
 
+	/* Buffers use to gather stuff sending over MPI */
+	// Maybe wrap everything under mpiBuf?
+	typedef std::vector<uint8_t> ByteBuf;
+	struct {
+		std::deque<ByteBuf> byteBufs;
+		size_t usedBufs;
+
+		void clearAll() {
+			byteBufs.clear(),
+			usedBufs = 0;
+		}
+
+		ByteBuf& get_buffer() {
+			if(usedBufs >= byteBufs.size())
+				byteBufs.emplace_back();
+			return byteBufs[usedBufs++];
+		}
+		ByteBuf& get_buffer() {
+			if(usedBufs >= byteBufs.size())
+				byteBufs.emplace_back();
+			return byteBufs[usedBufs++];
+		}
+		ByteBuf& get_buffer(size_t bufferSize) {
+			if(usedBufs >= byteBufs.size())
+				return byteBufs.emplace_back(bufferSize);
+			auto ret=byteBufs[usedBufs++];
+			if(ret.size<bufferSize)
+				ret.resize(bufferSize); // resize or reserve?
+			return ret;
+		}
+	} sending, receiving;
+	char noopBuf = 0; // to send nothing
+
 
 private:
 
@@ -8271,15 +8304,28 @@ private:
 		const std::unordered_map<int, std::vector<std::pair<uint64_t, int>>>& receive_item,
 		const int neighborhood_id
 	) {
+		phiprof::Timer timer{"(dccrg) start_user_data_receives"};
+
+		int ret_val = -1;
+
+		struct SendChunk {
+			const char* srcPtr;
+			size_t offsetInSendingBuf;
+			size_t len;
+		};
+		std::vector<SendChunk> chunks;
+		std::vector<MPI_Aint> displacements;
+		std::vector<int> lengths;
+
 		for(const auto& sender : receive_item) {
 			const int sending_process = sender.first;
 			const size_t number_of_receives = sender.second.size();
 
-
-			int ret_val = -1;
+			if(number_of_receives == 0) continue;
 
 			if (this->send_single_cells) {
 
+				phiprof::Timer timerIn{"(dccrg) start_user_data_receives->for_get_cell_mpi_datatype"};
 				for(const auto& item : sender.second) {
 					const uint64_t cell = item.first;
 
@@ -8309,7 +8355,9 @@ private:
 					const bool is_named_datatype = Is_Named_Datatype()(user_datatype);
 
 					if (!is_named_datatype) {
+						phiprof::Timer timerTypeCommit{"(dccrg) start_user_data_receives->MPI_Type_commit"};
 						ret_val = MPI_Type_commit(&user_datatype);
+						timerTypeCommit.stop();
 						if (ret_val != MPI_SUCCESS) {
 							std::cerr << __FILE__ << ":" << __LINE__
 								<< " MPI_Type_commit failed on process " << this->rank
@@ -8322,6 +8370,7 @@ private:
 						}
 					}
 
+					phiprof::Timer timerIrecv{"(dccrg) start_user_data_receives->MPI_Irecv"};
 					ret_val = MPI_Irecv(
 						address,
 						count,
@@ -8331,6 +8380,7 @@ private:
 						this->comm,
 						&(this->receive_requests[sending_process].back())
 					);
+					timerIrecv.stop();
 
 					if (ret_val != MPI_SUCCESS) {
 						std::cerr << __FILE__ << ":" << __LINE__
@@ -8354,6 +8404,7 @@ private:
 						}
 					}
 				}
+				timerIn.stop();
 
 			} else { // if this->send_single_cells
 
@@ -8371,6 +8422,7 @@ private:
 				std::vector<int> counts(number_of_receives, -1);
 				std::vector<MPI_Datatype> datatypes(number_of_receives, MPI_DATATYPE_NULL);
 
+				phiprof::Timer timerIn{"(dccrg) start_user_data_receives->for_get_cell_mpi_datatype"};
 				for (size_t i = 0; i < number_of_receives; i++) {
 					const uint64_t cell = sender.second[i].first;
 
@@ -8387,6 +8439,7 @@ private:
 						neighborhood_id
 					);
 				}
+				timerIn.stop();
 
 				// get displacements in bytes for incoming user data
 				std::vector<MPI_Aint> displacements(number_of_receives, 0);
@@ -8395,6 +8448,7 @@ private:
 				}
 
 				MPI_Datatype receive_datatype;
+				phiprof::Timer timerTypeCreate{"(dccrg) start_user_data_receives->MPI_Type_create_struct"};
 				ret_val = MPI_Type_create_struct(
 					(int) number_of_receives,
 					&counts[0],
@@ -8402,6 +8456,7 @@ private:
 					&datatypes[0],
 					&receive_datatype
 				);
+				timerTypeCreate.stop();
 				if (ret_val != MPI_SUCCESS) {
 					std::cerr << __FILE__ << ":" << __LINE__
 						<< " MPI_Type_create_struct failed for process " << this->rank
@@ -8410,7 +8465,9 @@ private:
 					abort();
 				}
 
+				phiprof::Timer timerTypeCommit{"(dccrg) start_user_data_receives->MPI_Type_commit"};
 				ret_val = MPI_Type_commit(&receive_datatype);
+				timerTypeCommit.stop();
 				if (ret_val != MPI_SUCCESS) {
 					std::cerr << __FILE__ << ":" << __LINE__
 						<< " MPI_Type_commit failed for process " << this->rank
@@ -8421,6 +8478,7 @@ private:
 
 				this->receive_requests[sending_process].push_back(MPI_Request());
 
+				phiprof::Timer timerIrecv{"(dccrg) start_user_data_receives->MPI_Irecv"};
 				ret_val = MPI_Irecv(
 					addresses[0],
 					1,
@@ -8430,6 +8488,7 @@ private:
 					this->comm,
 					&(this->receive_requests[sending_process].back())
 				);
+				timerIrecv.stop();
 				if (ret_val != MPI_SUCCESS) {
 					std::cerr << __FILE__ << ":" << __LINE__
 						<< " MPI_Irecv failed for process " << this->rank
@@ -8467,16 +8526,31 @@ private:
 		const std::unordered_map<int, std::vector<std::pair<uint64_t, int>>>& send_item,
 		const int neighborhood_id
 	) {
+		phiprof::Timer timer{"(dccrg) start_user_data_sends"};
 		int ret_val = -1;
 
+		/*
+		size_t tot_work=0;
+		for(const auto& receiver : send_item)
+			tot_work += receiver.second.size();
+			*/
+		struct SendChunk {
+			const char* srcPtr;
+			size_t offsetInSendingBuf;
+			size_t len;
+		};
+		std::vector<SendChunk> chunks;
+		std::vector<MPI_Aint> displacements;
+		std::vector<int> lengths;
 
 		for(const auto& receiver : send_item) {
 			const int receiving_process = receiver.first;
 			const size_t number_of_sends = receiver.second.size();
-
+			if(number_of_sends == 0) continue;
 
 			if (this->send_single_cells) {
 
+				phiprof::Timer timerIn{"(dccrg) start_user_data_sends->for_get_cell_mpi_datatype"};
 				for(const auto& item : receiver.second) {
 					const uint64_t cell = item.first;
 
@@ -8515,6 +8589,7 @@ private:
 						}
 					}
 
+					phiprof::Timer timerIsend{"(dccrg) start_user_data_sends->MPI_Isend"};
 					ret_val = MPI_Isend(
 						address,
 						count,
@@ -8524,6 +8599,7 @@ private:
 						this->comm,
 						&(this->send_requests[receiving_process].back())
 					);
+					timerIsend.stop();
 
 					if (ret_val != MPI_SUCCESS) {
 						std::cerr << __FILE__ << ":" << __LINE__
@@ -8547,74 +8623,61 @@ private:
 						}
 					}
 				}
+				timerIn.stop();
 
 			} else { // if this->send_single_cells
+				chunks.clear();
+				size_t totalBytes = 0;
 
-				// get mpi transfer info from cells
-				std::vector<void*> addresses(number_of_sends, NULL);
-				std::vector<int> counts(number_of_sends, -1);
-				std::vector<MPI_Datatype> datatypes(number_of_sends, MPI_DATATYPE_NULL);
-
+				phiprof::Timer timerIn{"(dccrg) start_user_data_sends->for_get_cell_mpi_datatype"};
 				for (size_t i = 0; i < number_of_sends; i++) {
-					const uint64_t cell = receiver.second[i].first;
+					const uint64_t senderRank = receiver.second[i].first;
 
-					std::tie(
-						addresses[i],
-						counts[i],
-						datatypes[i]
-					) = detail::get_cell_mpi_datatype(
-						this->cell_data.at(cell),
+					auto& cell = this->cell_data.at(senderRank);
+					cell.get_mpi_datatype_internal(
 						cell,
+						senderRank,
 						this->rank,
 						receiving_process,
 						false,
-						neighborhood_id
+						neighborhood_id,
+						//return type
+						displacements,
+						lengths
 					);
+
+					const char* ptr = &cell;
+					for(size_t j=0; j<lengths.size(); ++j) {
+						if(lengths[j] > 0) { // since we didn't filter in the inernal fn
+							chunks.push_back({ptr+displacements[j], totalBytes, lengths[j]});
+							totalBytes+=lengths[j];
+						}
+					}
 				}
+				// TODO: will totalBytes overflow?
+				timerIn.stop();
 
-				// get displacements in bytes for outgoing user data
-				std::vector<MPI_Aint> displacements(number_of_sends, 0);
-				for (size_t i = 0; i < number_of_sends; i++) {
-					displacements[i] = (uint8_t*) addresses[i] - (uint8_t*) addresses[0];
+				// setup to flatten the hindex
+				phiprof::Timer timerTypeCreate{"(dccrg) start_user_data_sends->MPI_Type_create_struct"};
+				char* buf=this->sending.get_buffer(totalBytes).data();
+#pragma omp parallel for schedule(guided)
+				for(size_t k=0; k<chunks.size(); ++k) {
+					std::memcpy(buf+chunks[k].offsetInSendingBuf, chunks[k].srcPtr, chunks[k].len);
 				}
+				timerTypeCreate.stop();
 
-				MPI_Datatype send_datatype;
-
-				ret_val = MPI_Type_create_struct(
-					(int) number_of_sends,
-					&counts[0],
-					&displacements[0],
-					&datatypes[0],
-					&send_datatype
-				);
-				if (ret_val != MPI_SUCCESS) {
-					std::cerr << __FILE__ << ":" << __LINE__
-						<< " MPI_Type_create_struct failed for process " << this->rank
-						<< ": " << Error_String()(ret_val)
-						<< std::endl;
-					abort();
-				}
-
-				ret_val = MPI_Type_commit(&send_datatype);
-				if (ret_val != MPI_SUCCESS) {
-					std::cerr << __FILE__ << ":" << __LINE__
-						<< " MPI_Type_commit failed for process " << this->rank
-						<< ": " << Error_String()(ret_val)
-						<< std::endl;
-					abort();
-				}
-
+				phiprof::Timer timerIsend{"(dccrg) start_user_data_sends->MPI_Isend"};
 				this->send_requests[receiving_process].push_back(MPI_Request());
-
 				ret_val = MPI_Isend(
-					addresses[0],
-					1,
-					send_datatype,
+					totalBytes>0?buf:&this->noopBuf,
+					totalBytes,
+					MPI_BYTE,
 					receiving_process,
 					0,
 					this->comm,
 					&(this->send_requests[receiving_process].back())
 				);
+				timerIsend.stop();
 				if (ret_val != MPI_SUCCESS) {
 					std::cerr << __FILE__ << ":" << __LINE__
 						<< " MPI_Isend failed from process " << this->rank
@@ -8624,20 +8687,6 @@ private:
 					abort();
 				}
 
-				MPI_Type_free(&send_datatype);
-				for (auto& type: datatypes) {
-					if (!Is_Named_Datatype()(type)) {
-						ret_val = MPI_Type_free(&type);
-						if (ret_val != MPI_SUCCESS) {
-							std::cerr << __FILE__ << ":" << __LINE__
-								<< " MPI_Type_free failed on process " << this->rank
-								<< ", for a derived datatype of user data: "
-								<< Error_String()(ret_val)
-								<< std::endl;
-							abort();
-						}
-					}
-				}
 			}
 		}
 
@@ -8652,6 +8701,7 @@ private:
 	*/
 	bool wait_user_data_transfer_receives()
 	{
+		phiprof::Timer timer{"(dccrg) wait_user_data_transfer_receives"};
 		bool success = true;
 		int ret_val = -1;
 
@@ -8688,6 +8738,7 @@ private:
 	*/
 	bool wait_user_data_transfer_sends()
 	{
+		phiprof::Timer timer{"(dccrg) wait_user_data_transfer_sends"};
 		bool success = true;
 		int ret_val = -1;
 
@@ -8715,6 +8766,7 @@ private:
 		}
 
 		this->send_requests.clear();
+		this->sending.clearAll();
 
 		return success;
 	}
